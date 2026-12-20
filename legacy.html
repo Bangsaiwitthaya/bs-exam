@@ -684,7 +684,7 @@
   <div class="topbar no-print">
     <div class="brand">
       <h1>ระบบวิเคราะห์ข้อสอบ</h1><p><a href="index.html">← กลับเมนูตรวจ OMR / สร้างชุดข้อสอบ</a></p>
-      <p>วิเคราะห์ค่าความยาก อำนาจจำแนก ตัวลวง และความเชื่อมั่น KR-20</p>
+      <p>วิเคราะห์ค่าความยาก อำนาจจำแนก ตัวลวง และความเชื่อมั่น KR-20 / α</p>
     </div>
     <button class="btn btn-outline hidden" id="btn-home" onclick="showView('dashboard-view')">หน้าหลัก</button>
   </div>
@@ -711,7 +711,7 @@
       </div>
       <div class="dash-stat">
         <div class="number" id="dash-kr">-</div>
-        <div class="caption">KR-20 เฉลี่ยจากข้อมูลทั้งหมด</div>
+        <div class="caption">KR-20 / α เฉลี่ยจากข้อมูลทั้งหมด</div>
       </div>
     </div>
 
@@ -722,7 +722,7 @@
           <div class="quick-action" onclick="startNewAnalysis()">
             <div class="icon">📊</div>
             <b>วิเคราะห์จากคำตอบที่กรอก</b>
-            <span>กรอกเฉลยและคำตอบ แล้ววิเคราะห์ P, R, ตัวลวง และ KR-20</span>
+            <span>กรอกเฉลยและคำตอบ แล้ววิเคราะห์ P, R, ตัวลวง และ KR-20 / α</span>
           </div>
           <div class="quick-action" onclick="showView('past-results-view')">
             <div class="icon">📚</div>
@@ -908,7 +908,7 @@
               <th>ระดับชั้น</th>
               <th>ภาคเรียน / ปี</th>
               <th>ข้อ / คน</th>
-              <th>KR-20</th>
+              <th>KR-20 / α</th>
               <th style="text-align:center">รายงาน</th>
             </tr>
           </thead>
@@ -1426,7 +1426,7 @@ function renderResult(result,isPreview=false,containerId='results-section'){
     <div class="summary-grid">
       <div class="summary-card">
         <div class="value">${result.kr20}</div>
-        <div class="label">KR-20 (${escapeHtml(q.kr20Level||'')})</div>
+        <div class="label">${escapeHtml(result.reliabilityLabel||'KR-20')} (${escapeHtml(q.kr20Level||'')})</div>
       </div>
       <div class="summary-card good">
         <div class="value">${q.goodItems??0}</div>
@@ -1638,7 +1638,7 @@ function renderPastResults(results){
           <div>
             <b>${escapeHtml(r.header.subjectName)} (${escapeHtml(r.header.subjectCode)})</b><br>
             <span style="font-size:12px;color:var(--muted)">
-              ${escapeHtml(raw.gradeLevel)} | ${escapeHtml(r.timestamp||'')} | KR-20 ${escapeHtml(r.kr20)}
+              ${escapeHtml(raw.gradeLevel)} | ${escapeHtml(r.timestamp||'')} | KR-20 / α ${escapeHtml(r.kr20)}
             </span>
           </div>
           <button class="btn btn-outline" onclick="togglePastResult(${i})">ดูรายละเอียด</button>
@@ -1683,7 +1683,7 @@ function renderPastResultBody(r,tempId,i){
 
   $(tempId).innerHTML=`
     <div class="summary-grid">
-      <div class="summary-card"><div class="value">${r.kr20}</div><div class="label">KR-20</div></div>
+      <div class="summary-card"><div class="value">${r.kr20}</div><div class="label">KR-20 / α</div></div>
       <div class="summary-card good"><div class="value">${q.goodItems??'-'}</div><div class="label">ใช้ได้ดี</div></div>
       <div class="summary-card improve"><div class="value">${q.improveItems??'-'}</div><div class="label">ควรปรับ</div></div>
       <div class="summary-card bad"><div class="value">${q.badItems??'-'}</div><div class="label">ใช้ไม่ได้</div></div>

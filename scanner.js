@@ -54,12 +54,12 @@ async function startCamera(autoMode=false){
  if(!autoMode&&!S.exam)throw Error('กรุณาเลือกข้อสอบ');
  S.autoMode=!!autoMode;
  if(autoMode){S.exam=null;S.students=[];$('currentPanel').classList.remove('hidden');$('scanTools').classList.remove('hidden');$('examTitle').textContent='สแกนอัตโนมัติจาก QR • ทุกวิชา';$('examMeta').textContent='ไม่ต้องเลือกชุดข้อสอบ • เก็บคำตอบได้แม้ยังไม่มีเฉลย';}
- // ป้องกัน GitHub V4.4 คุยกับ Apps Script รุ่น 50 ข้อ/แผ่นซึ่งจะบันทึก PARTIAL
+ // ป้องกัน GitHub V5.0 คุยกับ Apps Script รุ่น 50 ข้อ/แผ่นซึ่งจะบันทึก PARTIAL
  let health;
- try{health=await api('health')}catch(e){throw Error('ไม่สามารถตรวจเวอร์ชัน Apps Script ได้ กรุณา Deploy OMR_Api.gs V4.4 เป็น New version ก่อนเปิดกล้อง ('+e.message+')')}
- if(autoMode&&health?.fix!=='4.13-autoqr-latekey')throw Error('กรุณา Deploy Apps Script V4.13 ก่อนเปิดโหมด QR อัตโนมัติ');
- if(!health?.onePage||Number(health.pageSize)!==100||health.release!=='4.4-singlepage')
-   throw Error('Apps Script ที่ Deploy ยังไม่ตรงรุ่น V4.4 (ปัจจุบัน '+String(health?.release||'ไม่ทราบ')+') กรุณา Deploy เป็น New version ก่อนเริ่มสแกน เพื่อป้องกันคะแนนค้าง PARTIAL');
+ try{health=await api('health')}catch(e){throw Error('ไม่สามารถตรวจเวอร์ชัน Apps Script ได้ กรุณา Deploy OMR_Api.gs V5.0 เป็น New version ก่อนเปิดกล้อง ('+e.message+')')}
+ if(autoMode&&health?.fix!=='5.0')throw Error('กรุณา Deploy Apps Script V5.0 ก่อนเปิดโหมด QR อัตโนมัติ');
+ if(!health?.onePage||Number(health.pageSize)!==100||health.release!=='5.0')
+   throw Error('Apps Script ที่ Deploy ยังไม่ตรงรุ่น V5.0 (ปัจจุบัน '+String(health?.release||'ไม่ทราบ')+') กรุณา Deploy เป็น New version ก่อนเริ่มสแกน เพื่อป้องกันคะแนนค้าง PARTIAL');
  if(!autoMode&&Number(S.exam.totalPages)!==1)throw Error('API ส่งข้อมูลหลายแผ่นกลับมา กรุณาตรวจเวอร์ชันและเปิดชุดข้อสอบใหม่');
  // Scanned answers are stored as WAIT_KEY if the teacher has not supplied an answer key.
  if(!navigator.mediaDevices?.getUserMedia)throw Error('เบราว์เซอร์หรือ HTTPS ไม่รองรับกล้อง');
@@ -130,14 +130,10 @@ function omrReadFrame(canvas,exam,manualCorners=null){
   const layout=OMRLayout.forCount(pageCount);
   for(let q=0;q<pageCount;q++){ 
     const ratios=choice.map((_,j)=>{const pt=layout.position(q,j);return darkRatio(pt.x,pt.y,layout.radius*0.53)});
-    // Less strict than the old 0.30 fill cutoff, but require a clear winner.
-    // This avoids silently treating two genuinely dark bubbles as one answer.
-    const ranked=ratios.map((v,i)=>({v,i})).sort((a,b)=>b.v-a.v);
-    const top=ranked[0],next=ranked[1]||{v:0};
-    const clear=top.v>=0.22 && (top.v-next.v)>=0.11 && (next.v===0||top.v/Math.max(next.v,0.01)>=1.38);
-    if(clear)answers.push(choice[top.i]);
-    else if(top.v<0.12)answers.push('');
-    else{answers.push('');uncertain.push(q+1)}
+    const marked=choice.filter((_,i)=>ratios[i]>=.22);
+    const ambiguous=ratios.some(x=>x>=.12&&x<.22);
+    answers.push(marked.join(''));
+    if(ambiguous||marked.length>(exam.rules?.[q]?.n||1)||(!exam.answerKey?.length&&marked.length>1))uncertain.push(q+1);
   }
   // numeric ID grid (5 digits, optional redundancy for named and blank papers)
   let digits='',idReadable=true;
@@ -190,7 +186,7 @@ async function handleOMRRead(read,fromPdf=false){
  const studentId=read.qrStudent|| (matched.length===1?matched[0].studentId:'') || (fromPdf?'':$('manualStudent').value);
  if(read.qrStudent && matched.length===1 && matched[0].studentId!==read.qrStudent)throw Error('รหัสวงดำไม่ตรงกับ QR');
  if(!studentId)throw Error('อ่านรหัสนักเรียนไม่ได้');
- if(fromPdf && read.uncertain.length)throw Error('คำตอบไม่ชัด/ฝนหลายตัวเลือก ข้อ '+read.uncertain.join(', '));
+ if(fromPdf && read.uncertain.length)throw Error('คำตอบไม่ชัด ข้อ '+read.uncertain.join(', '));
  if(fromPdf && !read.answers.some(Boolean))throw Error('ระบบอ่านคำตอบว่างทั้งหมด ไม่บันทึกคะแนน');
  const signature=S.exam.examId+'|'+studentId+'|1|'+read.answers.join(',')+'|'+read.uncertain.join(',');
  if(!fromPdf){
@@ -203,7 +199,7 @@ async function handleOMRRead(read,fromPdf=false){
   await showOmrReview(read,studentId);
   return {status:'review'};
  }
- const result=await api('scan',{examId:S.exam.examId,studentId,pageNo:1,answers:read.answers,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
+ const result=await api('scan',{image:read.previewImage,examId:S.exam.examId,studentId,pageNo:1,answers:read.answers,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
  if(result.duplicate){
   if(fromPdf)return {status:'duplicate',studentId};
   omrAwaitRemoval=true;setResultLock(true);
@@ -211,14 +207,14 @@ async function handleOMRRead(read,fromPdf=false){
   try{
    const choice=window.Swal?.fire?await Swal.fire({icon:'warning',title:'กระดาษนี้ตรวจแล้ว',html:`<strong>${esc(result.student.name)}</strong><br>${esc(result.student.room)} • คะแนนเดิม ${esc(result.previous.score)}<br><small>ต้องการตรวจซ้ำและแทนคะแนนเดิมหรือไม่?</small>`,showCancelButton:true,confirmButtonText:'ตรวจซ้ำและแทนคะแนน',cancelButtonText:'ข้ามแผ่นนี้',confirmButtonColor:'#b45309',reverseButtons:true,allowOutsideClick:false}):{isConfirmed:window.confirm('ตรวจแล้ว: '+result.student.name+' คะแนน '+result.previous.score+' ตรวจซ้ำหรือไม่?')};
    if(choice.isConfirmed){
-    const replacement=await api('scan',{examId:S.exam.examId,studentId,pageNo:1,answers:read.answers,replace:true,expectedRevision:result.previous.revision,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
+    const replacement=await api('scan',{image:read.previewImage,examId:S.exam.examId,studentId,pageNo:1,answers:read.answers,replace:true,expectedRevision:result.previous.revision,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
     if(!replacement.complete)throw Error('เซิร์ฟเวอร์ยังไม่ยืนยันผลการตรวจซ้ำ');
     didReplace=true;showSaved(replacement,{replacement:true});
    }else message('ข้ามกระดาษที่ตรวจแล้ว ยกกระดาษออกก่อนแผ่นถัดไป');
   }finally{if(!didReplace){setResultLock(false);scanState('ยกกระดาษออกก่อน');}}
   return {status:'duplicate',studentId};
  }
- if(!result.complete)throw Error('เซิร์ฟเวอร์บันทึกเป็น PARTIAL ไม่ใช่ผลตรวจสมบูรณ์ กรุณาตรวจว่าติดตั้ง Apps Script V4.4 และเลือกตรวจสอบผลค้างในหน้ารายงาน');
+ if(!result.complete)throw Error('เซิร์ฟเวอร์บันทึกเป็น PARTIAL ไม่ใช่ผลตรวจสมบูรณ์ กรุณาตรวจว่าติดตั้ง Apps Script V5.0 และเลือกตรวจสอบผลค้างในหน้ารายงาน');
  if(!fromPdf)showSaved(result);
  return {status:'saved',studentId,score:result.score};
 }
@@ -236,7 +232,7 @@ async function showOmrReview(read,studentId){
  const overlay=document.createElement('div');
  overlay.className='omr-review-backdrop';overlay.id='omrReviewDialog';
  overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');overlay.setAttribute('aria-label','ตรวจสอบคำตอบก่อนบันทึก');
- overlay.innerHTML=`<section class="omr-review-panel"><header><div><strong>ตรวจสอบการอ่านคำตอบ</strong><small>${esc(student?.name||studentId)} • ${esc(student?.room||'')} • ${esc(studentId)}</small></div><button type="button" class="omr-review-close" id="omrCancelReview" aria-label="ยกเลิก">✕</button></header><div class="omr-review-legend"><span class="omr-lgreen">● ${hasKey?'ตอบถูก':'อ่านคำตอบได้'}</span><span class="omr-lred">● ${hasKey?'ตอบผิด':'ยังไม่ตรวจคะแนน'}</span><span class="omr-lyellow">● ไม่ชัด / ต้องยืนยัน</span></div><div class="omr-review-image-wrap"><canvas id="omrReviewCanvas"></canvas></div><div id="omrReviewStats" class="omr-review-stats"></div><div class="omr-review-note">แตะข้อที่ต้องการเปลี่ยนคำตอบด้านล่าง • กรณีไม่ชัดต้องยืนยันคำตอบก่อนบันทึก</div><div id="omrReviewAnswers" class="omr-review-answers"></div><footer><button type="button" class="secondary" id="omrRescanReview">สแกนใหม่</button><button type="button" id="omrConfirmReview">ยืนยันและบันทึกคะแนน</button></footer></section>`;
+ overlay.innerHTML=`<section class="omr-review-panel"><header><div><strong>ตรวจสอบการอ่านคำตอบ</strong><small>${esc(student?.name||studentId)} • ${esc(student?.room||'')} • ${esc(studentId)}</small></div><button type="button" class="omr-review-close" id="omrCancelReview" aria-label="ยกเลิก">✕</button></header><div class="omr-review-legend"><span class="omr-lgreen">● ${hasKey?'ตอบถูก':'อ่านคำตอบได้'}</span><span class="omr-lred">● ${hasKey?'ตอบผิด':'ยังไม่ตรวจคะแนน'}</span><span class="omr-lyellow">● ม่วง รอยืนยัน • ส้ม กาเกิน</span></div><div class="omr-review-image-wrap"><canvas id="omrReviewCanvas"></canvas></div><div id="omrReviewStats" class="omr-review-stats"></div><div class="omr-review-note">แตะข้อที่ต้องการเปลี่ยนคำตอบด้านล่าง • กรณีไม่ชัดต้องยืนยันคำตอบก่อนบันทึก</div><div id="omrReviewAnswers" class="omr-review-answers"></div><footer><button type="button" class="secondary" id="omrRescanReview">สแกนใหม่</button><button type="button" id="omrConfirmReview">ยืนยันและบันทึกคะแนน</button></footer></section>`;
  document.body.appendChild(overlay);setResultLock(true);
  const image=new Image();
  let closed=false;
@@ -248,25 +244,9 @@ async function showOmrReview(read,studentId){
   if(closed)return;
   canvas.width=840;canvas.height=1188;
   ctx.drawImage(image,0,0,canvas.width,canvas.height);
-  for(let q=0;q<answers.length;q++){
-   const answer=answers[q], key=String(examKey[q]||'');
-   const choiceIndex=choices.indexOf(answer);
-   const pending=uncertain.has(q+1);
-   // Ring the selected choice; for unknown answer ring the whole item area in amber.
-   if(choiceIndex>=0){
-    const pt=layout.position(q,choiceIndex);
-    ctx.beginPath();ctx.arc(pt.x*4,pt.y*4,(layout.radius+1.05)*4,0,2*Math.PI);
-    ctx.lineWidth=4.2;ctx.strokeStyle=pending?'#eab308':!hasKey?'#2563eb':answer===key?'#16a34a':'#ef4444';ctx.stroke();
-   }else if(pending){
-    const pt=layout.position(q,0);
-    ctx.strokeStyle='#eab308';ctx.lineWidth=3.5;
-    ctx.strokeRect((pt.x-13)*4,(pt.y-3.7)*4,(11+choices.length*layout.choicePitch)*4,7.4*4);
-   }
-  }
-  const correct=answers.filter((a,i)=>a&&!uncertain.has(i+1)&&a===examKey[i]).length;
-  const wrong=answers.filter((a,i)=>a&&!uncertain.has(i+1)&&a!==examKey[i]).length;
+  const [correct,wrong,over,blank]=drawGrade(ctx,answers,examKey,choices,S.exam.rules,uncertain);
   const unresolved=uncertain.size;
-  overlay.querySelector('#omrReviewStats').textContent=hasKey?`ถูก ${correct} ข้อ • ผิด ${wrong} ข้อ • ไม่ชัด ${unresolved} ข้อ`:`อ่านได้ ${answers.filter(Boolean).length} ข้อ • ไม่ชัด ${unresolved} ข้อ • รอครูบันทึกเฉลย`;
+  overlay.querySelector('#omrReviewStats').textContent=hasKey?`${paperScore(answers,examKey,S.exam.rules)} / ${maxPoints(examKey,S.exam.rules)} • ถูกครบ ${correct} • ผิด/บางส่วน ${wrong} • กาเกิน ${over} • ว่าง ${blank} • ไม่ชัด ${unresolved} ข้อ`:`อ่านได้ ${answers.filter(Boolean).length} ข้อ • ไม่ชัด ${unresolved} ข้อ • รอครูบันทึกเฉลย`;
   overlay.querySelector('#omrConfirmReview').disabled=unresolved>0||!answers.some(Boolean);
   const host=overlay.querySelector('#omrReviewAnswers');host.innerHTML='';
   for(let q=0;q<answers.length;q++){
@@ -274,8 +254,8 @@ async function showOmrReview(read,studentId){
    const title=document.createElement('span');title.textContent=`ข้อ ${q+1} • เฉลย ${examKey[q]||'—'}`;row.appendChild(title);
    const select=document.createElement('select');select.setAttribute('aria-label',`แก้คำตอบข้อ ${q+1}`);
    const empty=document.createElement('option');empty.value='';empty.textContent=uncertain.has(q+1)?'⚠ ยังไม่ชัด':'เว้นว่าง';select.appendChild(empty);if(uncertain.has(q+1)){const blank=document.createElement('option');blank.value='__BLANK__';blank.textContent='ยืนยันเว้นว่าง';select.appendChild(blank);}
-   for(const ch of choices){const opt=document.createElement('option');opt.value=ch;opt.textContent=ch;select.appendChild(opt)}
-   select.value=answers[q]||'';
+   for(const ch of markSets(choices)){const opt=document.createElement('option');opt.value=ch;opt.textContent=ch;select.appendChild(opt)}
+   select.value=uncertain.has(q+1)?'':answers[q]||'';if(uncertain.has(q+1))title.textContent+=' • อ่านได้ '+(answers[q]||'—');
    select.onchange=()=>{answers[q]=select.value==='__BLANK__'?'':select.value;uncertain.delete(q+1);show()};
    row.appendChild(select);host.appendChild(row);
   }
@@ -289,11 +269,11 @@ async function showOmrReview(read,studentId){
   try{
    // The whole normalized image and choices are reviewed before this server write.
    // The same duplicate/revision API contract as existing scanner.js is preserved.
-   const result=await api('scan',{examId:S.exam.examId,studentId,pageNo:1,answers,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
+   const result=await api('scan',{image:read.previewImage,examId:S.exam.examId,studentId,pageNo:1,answers,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
    if(result.duplicate){
     const choice=window.Swal?.fire?await Swal.fire({icon:'warning',title:'นักเรียนคนนี้ตรวจแล้ว',html:`${esc(student?.name||studentId)}<br>คะแนนเดิม ${esc(result.previous?.score)} — ต้องการแทนที่หรือไม่?`,showCancelButton:true,confirmButtonText:'ยืนยันตรวจซ้ำ',cancelButtonText:'ไม่แทนที่',allowOutsideClick:false}):{isConfirmed:window.confirm('ตรวจแล้ว ต้องการแทนคะแนนเดิมหรือไม่?')};
     if(!choice.isConfirmed){close();omrAwaitRemoval=true;return}
-    const revised=await api('scan',{examId:S.exam.examId,studentId,pageNo:1,answers,replace:true,expectedRevision:result.previous.revision,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
+    const revised=await api('scan',{image:read.previewImage,examId:S.exam.examId,studentId,pageNo:1,answers,replace:true,expectedRevision:result.previous.revision,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
     if(!revised.complete)throw Error('เซิร์ฟเวอร์ยังไม่ยืนยันคะแนนรวม');
     close();S.lastPaper=S.exam.examId+'|'+studentId+'|1';showSaved(revised,{replacement:true});return;
    }

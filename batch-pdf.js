@@ -21,8 +21,8 @@ window.OMRBatch=(()=>{
   if(autoMode){stopCamera();S.exam=null;S.students=[];document.getElementById('currentPanel').classList.remove('hidden');document.getElementById('scanTools').classList.remove('hidden');document.getElementById('examTitle').textContent='ตรวจ PDF จาก QR • หลายวิชา';document.getElementById('examMeta').textContent='ใช้ QR แยกวิชาทีละหน้า และบันทึกคำตอบรอเฉลยได้';}
   S.autoMode=!!autoMode;
   const h=await api('health');
-  if(autoMode&&h?.fix!=='4.13-autoqr-latekey')throw Error('กรุณา Deploy Apps Script V4.13 ก่อนตรวจ PDF จาก QR');
-  if(h?.release!=='4.4-singlepage'||h?.onePage!==true||Number(h?.pageSize)!==100)throw Error('Apps Script API ไม่รองรับกระดาษแผ่นเดียว 1–100 ข้อ กรุณาตรวจเวอร์ชันก่อน');
+  if(autoMode&&h?.fix!=='5.0')throw Error('กรุณา Deploy Apps Script V5.0 ก่อนตรวจ PDF จาก QR');
+  if(h?.release!=='5.0'||h?.onePage!==true||Number(h?.pageSize)!==100)throw Error('Apps Script API ไม่รองรับกระดาษแผ่นเดียว 1–100 ข้อ กรุณาตรวจเวอร์ชันก่อน');
   if(!window.pdfjsLib||!window.cv?.Mat||!window.jsQR)throw Error('PDF.js, OpenCV.js หรือ jsQR ยังไม่พร้อม');
   const file=el(autoMode?'pdfAutoFile':'pdfFile').files[0];if(!file)throw Error('กรุณาเลือกไฟล์ PDF');
   if(file.size>40*1024*1024)throw Error('ไฟล์เกิน 40 MB กรุณาแบ่งไฟล์');
@@ -54,7 +54,7 @@ window.OMRBatch=(()=>{
      const read=omrReadFrame(canvas,S.exam);
      if(!read)throw Error('ไม่พบจุดมาร์กครบ 4 มุม — กดตรวจทานเพื่อปรับตำแหน่ง');
      item.exam=S.exam;item.students=S.students;item.autoMode=autoMode;item.read=read;
-     if(read.uncertain.length)throw Error('คำตอบไม่ชัด/ฝนหลายตัวเลือก ข้อ '+read.uncertain.join(', '));
+     if(read.uncertain.length)throw Error('คำตอบไม่ชัด ข้อ '+read.uncertain.join(', '));
      if(!read.answers.some(Boolean))throw Error('อ่านคำตอบว่างทั้งหมด');
      const state=await handleOMRRead(read,true);
      if(state.status==='saved'||state.status==='duplicate'){
@@ -99,12 +99,7 @@ window.OMRBatch=(()=>{
    if(read&&normalized){
     stage.width=840;stage.height=1188;ctx.drawImage(normalized,0,0,840,1188);
     const layout=OMRLayout.forCount(answers.length);
-    answers.forEach((a,i)=>{
-     const j=choices.indexOf(a);if(j<0)return;
-     const pt=layout.position(i,j);ctx.beginPath();ctx.arc(pt.x*4,pt.y*4,(layout.radius+1.1)*4,0,2*Math.PI);
-     ctx.lineWidth=4.1;ctx.strokeStyle=uncertain.has(i+1)?'#eab308':!key.length?'#2563eb':a===key[i]?'#16a34a':'#dc2626';ctx.stroke();
-    });
-    uncertain.forEach(q=>{if(answers[q-1])return;const pt=layout.position(q-1,0);ctx.strokeStyle='#eab308';ctx.lineWidth=3.5;ctx.strokeRect((pt.x-13)*4,(pt.y-4)*4,(12+choices.length*layout.choicePitch)*4,8*4)});
+    drawGrade(ctx,answers,key,choices,S.exam.rules,uncertain);
     overlay.querySelector('#pdfMarkHandles').style.display='none';
    }else{
     stage.width=base.width;stage.height=base.height;ctx.drawImage(base,0,0);
@@ -123,12 +118,12 @@ window.OMRBatch=(()=>{
    for(let i=0;i<answers.length;i++){
     const line=document.createElement('label');line.className='pdf-answer-row';if(uncertain.has(i+1))line.classList.add('uncertain');
     const title=document.createElement('span');title.textContent=`ข้อ ${i+1} • เฉลย ${key[i]||'–'}`;line.appendChild(title);
-    const sel=document.createElement('select');sel.innerHTML=`<option value="">${uncertain.has(i+1)?'⚠ อ่านไม่ชัด':'เว้นว่าง'}</option>${uncertain.has(i+1)?'<option value="__BLANK__">ยืนยันเว้นว่าง</option>':''}${choices.map(c=>`<option value="${safe(c)}">${safe(c)}</option>`).join('')}`;sel.value=answers[i]||'';
+    const sel=document.createElement('select');sel.innerHTML=`<option value="">${uncertain.has(i+1)?'⚠ อ่านไม่ชัด':'เว้นว่าง'}</option>${uncertain.has(i+1)?'<option value="__BLANK__">ยืนยันเว้นว่าง</option>':''}${markSets(choices).map(c=>`<option value="${safe(c)}">${safe(c)}</option>`).join('')}`;sel.value=uncertain.has(i+1)?'':answers[i]||'';if(uncertain.has(i+1))sel.options[0].textContent='ยืนยัน • อ่านได้ '+(answers[i]||'—');
     sel.onchange=()=>{answers[i]=sel.value==='__BLANK__'?'':sel.value;uncertain.delete(i+1);line.classList.remove('uncertain');updateScore();display()};line.appendChild(sel);host.appendChild(line)
    }updateScore()
   }
-  function updateScore(){const correct=answers.filter((a,i)=>a&&a===key[i]).length;
-   overlay.querySelector('#pdfRepairStatus').textContent=`อ่านแล้ว ${answers.filter(Boolean).length}/${answers.length} ข้อ • ${key.length?'คะแนนที่คาด '+correct+'/'+answers.length:'รอเฉลย'} • ข้อรอยืนยัน ${uncertain.size}`;
+  function updateScore(){const correct=paperScore(answers,key,S.exam.rules);
+   overlay.querySelector('#pdfRepairStatus').textContent=`อ่านแล้ว ${answers.filter(Boolean).length}/${answers.length} ข้อ • ${key.length?'คะแนนที่คาด '+correct+'/'+maxPoints(key,S.exam.rules):'รอเฉลย'} • ข้อรอยืนยัน ${uncertain.size}`;
    overlay.querySelector('#pdfSaveCorrection').disabled=!read||uncertain.size>0||!answers.some(Boolean)}
   const studentSel=overlay.querySelector('#pdfStudent');
   S.students.forEach(s=>{const o=document.createElement('option');o.value=s.studentId;o.textContent=`${s.room} ${s.studentId} ${s.name}`;studentSel.appendChild(o)});
@@ -149,13 +144,13 @@ window.OMRBatch=(()=>{
    if(!read||uncertain.size)throw Error('โปรดแก้ไขข้อที่อ่านไม่ชัดให้ครบก่อน');
    const studentId=studentSel.value;if(!studentId){await ExamUI.alert('ต้องเลือกนักเรียน','กรุณาเลือกนักเรียนที่ตรงกับกระดาษ','warning');return}
    const who=S.students.find(s=>String(s.studentId)===String(studentId));
-   if(!await ExamUI.confirm('ยืนยันข้อมูลและคะแนน',`${who?.name||studentId} (${who?.room||''})\n${key.length?'คะแนน '+answers.filter((a,i)=>a===key[i]).length+'/'+answers.length:'บันทึกคำตอบรอเฉลย'}\nจะบันทึกเฉพาะหน้า PDF ${page}`, 'บันทึกคะแนน'))return;
+   if(!await ExamUI.confirm('ยืนยันข้อมูลและคะแนน',`${who?.name||studentId} (${who?.room||''})\n${key.length?'คะแนน '+paperScore(answers,key,S.exam.rules)+'/'+maxPoints(key,S.exam.rules):'บันทึกคำตอบรอเฉลย'}\nจะบันทึกเฉพาะหน้า PDF ${page}`, 'บันทึกคะแนน'))return;
    const button=overlay.querySelector('#pdfSaveCorrection');button.disabled=true;
    try{
-    let result=await api('scan',{examId:S.exam.examId,studentId,pageNo:1,answers,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
+    let result=await api('scan',{image:read.previewImage,examId:S.exam.examId,studentId,pageNo:1,answers,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
     if(result.duplicate){
      if(!await ExamUI.confirm('มีผลตรวจอยู่แล้ว',`นักเรียน ${who?.name||studentId} มีคะแนนเดิม ${result.previous?.score} ต้องการตรวจซ้ำและแทนที่หรือไม่`,'ตรวจซ้ำ')){button.disabled=false;return}
-     result=await api('scan',{examId:S.exam.examId,studentId,pageNo:1,answers,replace:true,expectedRevision:result.previous.revision,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
+     result=await api('scan',{image:read.previewImage,examId:S.exam.examId,studentId,pageNo:1,answers,replace:true,expectedRevision:result.previous.revision,...(S.autoMode?{qrAuto:true,qrExam:read.qrExam,qrStudent:read.qrStudent}:{})});
     }
     if(!result.complete)throw Error('API ยังไม่ยืนยันคะแนนรวม ไม่บันทึกเป็นผลสำเร็จ');
     item.status='saved';item.reason=`${who?.name||studentId} • ${result.awaitingKey?'รอเฉลย':result.score+'/'+result.fullScore}`;delete item.image;delete item.read;

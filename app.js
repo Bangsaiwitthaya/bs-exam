@@ -117,24 +117,28 @@ async function openExam(id,{silent=false}={}){
  try{S.exam=await api('getExam',{examId:id});S.students=await api('getStudents',{examId:id});}finally{ExamUI.close()}
  const e=S.exam;$('currentPanel').classList.remove('hidden');$('examTitle').textContent=`${e.examType} • ${e.subjectName}`;
  $('examMeta').textContent=`${e.subjectCode} | ${e.academicYear}/${e.semester} | ${e.rooms.join(', ')} | ${e.numQuestions} ข้อ (กระดาษ OMR 1 แผ่น/คน) | นักเรียน ${S.students.length} คน | สแกนแล้ว ${e.scanned} คน`;
- const ch=[...e.choiceSet];$('keyInputs').innerHTML=Array.from({length:e.numQuestions},(_,i)=>`<label>ข้อ ${i+1}<select id="key${i}"><option value="">—</option>${ch.map(c=>`<option value="${esc(c)}" ${e.answerKey[i]===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`).join('');
+ keyEditor(e);
+ $('printRoom5').innerHTML='<option value="">ทุกห้อง</option>'+e.rooms.map(r=>`<option>${esc(r)}</option>`).join('');
+ $('staple5').checked=false;
  $('manualStudent').innerHTML='<option value="">อ่านจาก QR อัตโนมัติ</option>'+S.students.map(s=>`<option value="${esc(s.studentId)}">${esc(s.room)} ${esc(s.studentId)} ${esc(s.name)}</option>`).join('');
  $('manualPage').innerHTML=Array.from({length:e.totalPages},(_,i)=>`<option value="${i+1}">แผ่น ${i+1}/${e.totalPages}</option>`).join('');$('scanResult').innerHTML='';$('report').innerHTML='';$('reportRoom').innerHTML='<option value="">รวมทุกห้อง</option>'+e.rooms.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join('');message('เปิดชุดข้อสอบแล้ว');ExamRoute.afterSelect();
  if(!silent)await ExamUI.alert('เปิดชุดข้อสอบสำเร็จ',`${e.subjectName} • ${e.numQuestions} ข้อ • ${S.students.length} คน`,'success');
 }
 $('saveKey').onclick=()=>attempt(async()=>{
-  const key=Array.from({length:S.exam.numQuestions},(_,i)=>$('key'+i).value);
+  const {key,rules}=keyValues();
+  const latest=await api('getExam',{examId:S.exam.examId});S.exam.scanned=latest.scanned;
+  if(JSON.stringify(latest.answerKey)!==JSON.stringify(S.exam.answerKey)||JSON.stringify(latest.rules)!==JSON.stringify(S.exam.rules))throw Error('เฉลยถูกเปลี่ยนแล้ว กรุณาเปิดชุดข้อสอบใหม่');
   if(key.some(x=>!x))throw Error('กรุณากรอกเฉลยให้ครบก่อนบันทึก');
   let confirmRegrade=false;
-  if(S.exam.scanned && JSON.stringify(key)!==JSON.stringify(S.exam.answerKey)){
+  if(S.exam.scanned && (JSON.stringify(key)!==JSON.stringify(S.exam.answerKey)||JSON.stringify(rules)!==JSON.stringify(S.exam.rules))){
     if(!await ExamUI.confirm('มีผลตรวจแล้ว','การเปลี่ยนเฉลยจะคำนวณคะแนนใหม่ทั้งหมด ต้องการดำเนินการหรือไม่?','คำนวณคะแนนใหม่'))return;
     confirmRegrade=true;
   }
   if(!confirmRegrade && !await ExamUI.confirm('บันทึกเฉลย',`ยืนยันเฉลย ${key.length} ข้อ ก่อนเริ่มสแกนตรวจ?`,'บันทึกเฉลย'))return;
-  ExamUI.busy('กำลังบันทึกเฉลย...');let r;try{r=await api('saveKey',{examId:S.exam.examId,answerKey:key,confirmRegrade})}finally{ExamUI.close()}
-  S.exam.answerKey=key;S.exam.status='READY';$('keyStatus').textContent='มีเฉลยครบ';$('keySection').classList.add('hidden');message('บันทึกเฉลยเรียบร้อย '+(r.regraded?`คำนวณใหม่ ${r.regraded} คน`:''));ExamUI.toast('บันทึกเฉลยสำเร็จ'+(r.regraded?' และคำนวณคะแนนย้อนหลังแล้ว':''));await listExams();
+  ExamUI.busy('กำลังบันทึกเฉลย...');let r;try{r=await api('saveKey',{examId:S.exam.examId,answerKey:key,rules,confirmRegrade})}finally{ExamUI.close()}
+  $('report').innerHTML='';S.exam.answerKey=key;S.exam.rules=rules;S.exam.status='READY';$('keyStatus').textContent='มีเฉลยครบ';$('keySection').classList.add('hidden');message('บันทึกเฉลยเรียบร้อย '+(r.regraded?`คำนวณใหม่ ${r.regraded} คน`:''));ExamUI.toast('บันทึกเฉลยสำเร็จ'+(r.regraded?' และคำนวณคะแนนย้อนหลังแล้ว':''));await listExams();
 });
-$('printNamed').onclick=()=>attempt(()=>{if(!S.students.length)throw Error('ไม่พบรายชื่อนักเรียน');OMRPrint.print(S.exam,S.students);ExamUI.alert('เปิดหน้าพิมพ์แล้ว','กระดาษรายบุคคล '+S.students.length+' แผ่น กรุณาพิมพ์ขนาด 100%','success')});
+$('printNamed').onclick=()=>attempt(()=>{if(!S.students.length)throw Error('ไม่พบรายชื่อนักเรียน');const group=S.students.filter(x=>!$('printRoom5').value||x.room===$('printRoom5').value);if(!group.length)throw Error('ไม่มีรายชื่อในห้องนี้');OMRPrint.print({...S.exam,staple:$('staple5').checked},group);ExamUI.alert('เปิดหน้าพิมพ์แล้ว','กระดาษรายบุคคล '+group.length+' คน พร้อมใบปะหน้า กรุณาพิมพ์ขนาด 100%','success')});
 $('printBlank').onclick=()=>attempt(()=>{let n=Math.floor(Number($('blankCount').value));if(n<1||n>100)throw Error('จำนวน 1–100 แผ่น');OMRPrint.print(S.exam,Array.from({length:n},()=>null));ExamUI.alert('เปิดหน้าพิมพ์แล้ว','กระดาษเปล่า '+n+' แผ่น กรุณาพิมพ์ขนาด 100%','success')});
 $('scanAutoStart').onclick=()=>attempt(async()=>{if(!await ExamUI.confirm('เปิดกล้อง QR อัตโนมัติ','สแกนกระดาษต่างวิชาสลับกันได้ และถ้ายังไม่มีเฉลยจะเก็บคำตอบไว้ก่อน','เปิดกล้อง'))return;await startCamera(true)});
 $('scanStart').onclick=()=>attempt(async()=>{if(!await ExamUI.confirm('เริ่มตรวจด้วยกล้อง','ระบบจะอ่าน QR/รหัสนักเรียนและช่องคำตอบในครั้งเดียว กรุณาตรวจเฉลยให้ถูกต้องก่อนเริ่ม','เปิดกล้อง'))return;await startCamera()});
@@ -168,18 +172,18 @@ function omrV3AnalysisHTML(an,exam,scanned){
  const choices=Array.from(new Set((an.analysis||[]).flatMap(it=>[...Object.keys(it.choices||{}),...Object.keys(it.choiceDetail||{}),it.correctChoice].filter(Boolean))));
  const preferred=[...String(exam.choiceSet||'กขคง')];choices.sort((a,b)=>{const i=preferred.indexOf(a),j=preferred.indexOf(b);return (i<0?99:i)-(j<0?99:j)||String(a).localeCompare(String(b),'th')});
  const val=x=>x===undefined||x===null||x===''?'—':esc(x);
- const labels=[['KR-20',`${val(an.kr20)}${q.kr20Level?' ('+val(q.kr20Level)+')':''}`],['ข้อใช้ได้ดี',val(q.goodItems)],['ควรปรับปรุง',val(q.improveItems)],['ใช้งานไม่ได้',val(q.badItems)],['คะแนนเฉลี่ย',`${val(ss.mean)} / ${val(ss.fullScore||exam.numQuestions)}`]];
+ const labels=[[an.reliabilityLabel||'KR-20',`${val(an.kr20)}${q.kr20Level?' ('+val(q.kr20Level)+')':''}`],['ข้อใช้ได้ดี',val(q.goodItems)],['ควรปรับปรุง',val(q.improveItems)],['ใช้งานไม่ได้',val(q.badItems)],['คะแนนเฉลี่ย',`${val(ss.mean)} / ${val(ss.fullScore||exam.numQuestions)}`]];
  const cards=labels.map(([label,value],i)=>`<div class="omr-v3-card c${i}"><strong>${value}</strong><span>${label}</span></div>`).join('');
  const rows=(an.analysis||[]).map(it=>{
   const cls=it.interpretation==='ใช้ได้ดี'?'omr-v3-good':it.interpretation==='ควรปรับปรุง'?'omr-v3-warn':'omr-v3-bad';
-  const cells=choices.map(c=>{const d=(it.choiceDetail||{})[c]||{},label=(it.choiceAnalysis||{})[c]||'',corr=c===it.correctChoice;
+  const cells=choices.map(c=>{const d=(it.choiceDetail||{})[c]||{},label=(it.choiceAnalysis||{})[c]||'',corr=it.correctChoice.includes(c);
     return `<td><b class="${corr?'omr-v3-correct':''}">${val(d.count??(it.choices||{})[c]??0)} คน (${val(d.percent??0)}%)</b><small>สูง ${val(d.high)} / ต่ำ ${val(d.low)}</small><small>${val(label)}</small></td>`;
   }).join('');
   return `<tr class="${cls}"><td><b>${val(it.item)}</b></td><td><b>${val(it.correctChoice)}</b></td>${cells}<td>${val(it.p)}<small>${val(it.difficultyLevel)}</small></td><td>${val(it.r)}<small>${val(it.discriminationLevel)}</small></td><td><b>${val(it.interpretation)}</b><small>${val(it.reason)}</small></td></tr>`;
  }).join('');
  const counts=new Map();(ss.individualScores||[]).forEach(n=>counts.set(Number(n),(counts.get(Number(n))||0)+1));
  const maximum=Math.max(1,...counts.values());const scoreMax=Number(ss.fullScore||exam.numQuestions)||20;
- const bars=Array.from({length:scoreMax+1},(_,i)=>`<div class="omr-histo-col"><div class="omr-histo-bar" style="height:${Math.max(1,Math.round((counts.get(i)||0)/maximum*100))}%" title="${i} คะแนน: ${counts.get(i)||0} คน"></div><small>${i}</small></div>`).join('');
+ const bars=[...counts.keys()].sort((a,b)=>a-b).map(i=>`<div class="omr-histo-col"><div class="omr-histo-bar" style="height:${Math.max(1,Math.round((counts.get(i)||0)/maximum*100))}%" title="${i} คะแนน: ${counts.get(i)||0} คน"></div><small>${i}</small></div>`).join('');
  return `<section class="omr-v3-report" id="omrV3Analysis">
  <div class="omr-v3-header"><h3>ผลการวิเคราะห์ข้อสอบ</h3><p>วิชา ${val(exam.subjectName)} (${val(exam.subjectCode)}) • ${val(exam.semester)}/${val(exam.academicYear)} • วิเคราะห์จากผู้ตรวจสำเร็จ ${scanned} คน</p></div>
  <div class="omr-v3-summary">${cards}</div>
@@ -190,7 +194,7 @@ function omrV3AnalysisHTML(an,exam,scanned){
 }
 function omrPrintFullReport(r){
  const w=window.open('','_blank');if(!w)throw Error('กรุณาอนุญาต Pop-up ของเว็บไซต์ก่อน');
- const school=esc(S.exam.subjectName),total=S.exam.numQuestions;
+ const school=esc(S.exam.subjectName),total=maxPoints(r.key,r.rules)||S.exam.numQuestions;
  const scoreRows=r.students.map(st=>`<tr><td>${esc(st.studentId)}</td><td>${esc(st.name)}</td><td>${esc(st.room)}</td><td>${st.score===null?'—':st.score}</td><td>${total}</td><td>${st.score===null?'—':(st.score/total*100).toFixed(2)}</td></tr>`).join('');
  const summary=`<h2>โรงเรียนบางไทรวิทยา</h2><p class="center">${esc(S.exam.examType)} • ${school} (${esc(S.exam.subjectCode)}) • ${esc(S.exam.semester)}/${esc(S.exam.academicYear)} • ${esc($('reportRoom').value||'รวมทุกห้อง')}</p><p class="center">ตรวจแล้ว ${r.scanned} / ${r.total} คน</p>`;
  const analysisHTML=omrV3AnalysisHTML(r.analysis,S.exam,r.scanned);
@@ -203,16 +207,18 @@ function omrPrintFullReport(r){
 }
 async function showReport(){
  if(!S.exam)throw Error('กรุณาเลือกชุดข้อสอบก่อน');
- const r=await api('report',{examId:S.exam.examId,room:$('reportRoom').value});if(!$('reportRoom').value)S.exam.scanned=r.scanned;
- const rows=r.students.map((s,i)=>`<tr><td>${i+1}</td><td>${esc(s.studentId)}</td><td>${esc(s.name)}</td><td>${esc(s.room)}</td><td>${s.score===null?'—':s.score+' / '+S.exam.numQuestions}</td><td>${s.status==='OK'?'ตรวจคะแนนแล้ว':s.status==='WAIT_KEY'?'สแกนแล้ว • รอเฉลย':s.status==='PARTIAL'?'ยังไม่ครบ (แผ่น '+s.pagesDone.join(', ')+')':'รอตรวจ'}</td></tr>`).join('');
+ const r=await api('report',{examId:S.exam.examId,room:$('reportRoom').value});if(!$('reportRoom').value)S.exam.scanned=r.scanned+(r.waitingKey||0);
+ const full=maxPoints(r.key,r.rules)||S.exam.numQuestions;
+ const rows=r.students.map((s,i)=>`<tr><td>${i+1}</td><td>${esc(s.studentId)}</td><td>${esc(s.name)}</td><td>${esc(s.room)}</td><td>${s.score===null?'—':s.score+' / '+full}</td><td>${s.status==='OK'?'ตรวจคะแนนแล้ว':s.status==='WAIT_KEY'?'สแกนแล้ว • รอเฉลย':s.status==='PARTIAL'?'ยังไม่ครบ (แผ่น '+s.pagesDone.join(', ')+')':'รอตรวจ'}</td></tr>`).join('');
  const analysisHTML=omrV3AnalysisHTML(r.analysis,S.exam,r.scanned);
  $('report').innerHTML=`<h3>รายงานคะแนน ${esc(S.exam.examType)} • ${esc(S.exam.subjectName)}</h3><p>ตรวจครบ ${r.scanned}/${r.total} คน • รอเฉลย ${r.waitingKey||0} คน • ค้าง PARTIAL ${r.partial} คน • จำนวนข้อ ${S.exam.numQuestions}</p><div class="row omr-v3-actions"><button id="xlsxDownload">ดาวน์โหลดคะแนน Excel (.xlsx)</button><button id="reportPrint" class="secondary">พิมพ์รายงานวิเคราะห์แบบ V3 (PDF)</button><button id="jumpToScores" class="secondary">ดูคะแนนรายบุคคล</button></div>${analysisHTML}<section class="omr-v3-individual" id="omrScores"><h3>คะแนนรายบุคคล</h3><div class="scroll"><table><thead><tr><th>ที่</th><th>รหัส</th><th>ชื่อ</th><th>ชั้น</th><th>คะแนน</th><th>สถานะ</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+ attachPapers(r);
  $('jumpToScores').onclick=()=>document.getElementById('omrScores')?.scrollIntoView({behavior:'smooth',block:'start'});
  $('xlsxDownload').onclick=()=>attempt(async()=>{
   if(!window.XLSX)throw Error('ยังโหลดไลบรารี Excel ไม่สำเร็จ');
   if(!await ExamUI.confirm('ดาวน์โหลดคะแนน Excel',`ส่งออก ${r.total} รายชื่อ • ตรวจแล้ว ${r.scanned} คน โดยไม่ใส่ 0 แทนผู้ที่ยังไม่ตรวจ`,'ดาวน์โหลด Excel'))return;
   const wb=XLSX.utils.book_new();const heads=['เลขประจำตัว','ชื่อ–นามสกุล','ชั้น','คะแนน','เต็ม','ร้อยละ','สถานะ'];
-  const add=(students,name)=>{const table=[heads,...students.map(st=>[String(st.studentId),st.name,st.room,st.score??'',S.exam.numQuestions,st.score===null?'':Math.round(st.score/S.exam.numQuestions*10000)/100,st.status==='OK'?'ตรวจแล้ว':st.status==='PARTIAL'?'รอตรวจครบ':'ยังไม่ตรวจ'])];const ws=XLSX.utils.aoa_to_sheet(table);for(let i=1;i<table.length;i++){const addr=XLSX.utils.encode_cell({r:i,c:0});ws[addr].t='s';ws[addr].v=String(table[i][0]);}ws['!cols']=[{wch:18},{wch:35},{wch:14},{wch:12},{wch:10},{wch:12},{wch:16}];XLSX.utils.book_append_sheet(wb,ws,name.substring(0,31));};
+  const add=(students,name)=>{const table=[heads,...students.map(st=>[String(st.studentId),st.name,st.room,st.score??'',full,st.score===null?'':Math.round(st.score/full*10000)/100,st.status==='OK'?'ตรวจแล้ว':st.status==='PARTIAL'?'รอตรวจครบ':'ยังไม่ตรวจ'])];const ws=XLSX.utils.aoa_to_sheet(table);for(let i=1;i<table.length;i++){const addr=XLSX.utils.encode_cell({r:i,c:0});ws[addr].t='s';ws[addr].v=String(table[i][0]);}ws['!cols']=[{wch:18},{wch:35},{wch:14},{wch:12},{wch:10},{wch:12},{wch:16}];XLSX.utils.book_append_sheet(wb,ws,name.substring(0,31));};
   add(r.students,'คะแนนรวม');if(!$('reportRoom').value)[...new Set(r.students.map(st=>st.room))].forEach((room,i)=>add(r.students.filter(st=>st.room===room),('ห้อง '+room).replace(/[\/?*\[\]:]/g,'-')+' '+(i+1)));
   XLSX.writeFile(wb,'คะแนน-'+S.exam.subjectCode+'-'+S.exam.examType+'.xlsx');await ExamUI.alert('ส่งออกคะแนนเรียบร้อย',`ดาวน์โหลดข้อมูล ${r.total} คน โดยมีคะแนน ${r.scanned} คน`,'success');
  });
