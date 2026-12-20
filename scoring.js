@@ -6,5 +6,5 @@ function gradeItem(a,k,r){
  return {over,ok,value,p};
 }
 function paperScore(a,k,r=[]){return Math.round(100*a.reduce((s,x,i)=>s+gradeItem(x,k[i]||'',r[i]).value,0))/100}
-function maxPoints(k,r=[]){return k.reduce((s,x,i)=>s+(r[i]?.p||1),0)}
+function maxPoints(k,r=[]){return Array.isArray(k)?k.reduce((s,x,i)=>s+(Number(r?.[i]?.p)||1),0):0}
 function validMarks(a,set){return new Set(a).size===a.length&&[...a].every(c=>set.includes(c))}

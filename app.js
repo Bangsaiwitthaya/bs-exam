@@ -194,7 +194,7 @@ function omrV3AnalysisHTML(an,exam,scanned){
 }
 function omrPrintFullReport(r){
  const w=window.open('','_blank');if(!w)throw Error('กรุณาอนุญาต Pop-up ของเว็บไซต์ก่อน');
- const school=esc(S.exam.subjectName),total=maxPoints(r.key,r.rules)||S.exam.numQuestions;
+ const school=esc(S.exam.subjectName),total=reportTotal(r,S.exam);
  const scoreRows=r.students.map(st=>`<tr><td>${esc(st.studentId)}</td><td>${esc(st.name)}</td><td>${esc(st.room)}</td><td>${st.score===null?'—':st.score}</td><td>${total}</td><td>${st.score===null?'—':(st.score/total*100).toFixed(2)}</td></tr>`).join('');
  const summary=`<h2>โรงเรียนบางไทรวิทยา</h2><p class="center">${esc(S.exam.examType)} • ${school} (${esc(S.exam.subjectCode)}) • ${esc(S.exam.semester)}/${esc(S.exam.academicYear)} • ${esc($('reportRoom').value||'รวมทุกห้อง')}</p><p class="center">ตรวจแล้ว ${r.scanned} / ${r.total} คน</p>`;
  const analysisHTML=omrV3AnalysisHTML(r.analysis,S.exam,r.scanned);
@@ -205,10 +205,21 @@ function omrPrintFullReport(r){
  w.document.open();w.document.write(`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>วิเคราะห์ข้อสอบ ${school}</title><style>${css}</style></head><body>${summary}${analysisHTML}${scoreHTML}</body></html>`);w.document.close();
  Promise.resolve(w.document.fonts?.ready).then(()=>{w.focus();w.print()});
 }
+function normalizeReport(r,exam){
+ if(!Array.isArray(r?.students))throw Error('ข้อมูลรายงานไม่ครบ กรุณาตรวจการ Deploy Apps Script V5');
+ if(!Array.isArray(r.key))r.key=Array.isArray(exam.answerKey)?exam.answerKey:[];
+ if(!Array.isArray(r.rules))r.rules=Array.isArray(exam.rules)?exam.rules:[];
+ return r;
+}
+function reportTotal(r,exam){
+ const saved=Number(r.analysis?.scoreSummary?.fullScore);
+ if(Number.isFinite(saved)&&saved>0)return saved;
+ return maxPoints(r.key,r.rules)||Number(exam.numQuestions);
+}
 async function showReport(){
  if(!S.exam)throw Error('กรุณาเลือกชุดข้อสอบก่อน');
- const r=await api('report',{examId:S.exam.examId,room:$('reportRoom').value});if(!$('reportRoom').value)S.exam.scanned=r.scanned+(r.waitingKey||0);
- const full=maxPoints(r.key,r.rules)||S.exam.numQuestions;
+ const exam=S.exam;const r=normalizeReport(await api('report',{examId:exam.examId,room:$('reportRoom').value}),exam);if(S.exam!==exam)throw Error('เปลี่ยนชุดข้อสอบแล้ว กรุณาโหลดรายงานใหม่');if(!$('reportRoom').value)S.exam.scanned=r.scanned+(r.waitingKey||0);
+ const full=reportTotal(r,S.exam);
  const rows=r.students.map((s,i)=>`<tr><td>${i+1}</td><td>${esc(s.studentId)}</td><td>${esc(s.name)}</td><td>${esc(s.room)}</td><td>${s.score===null?'—':s.score+' / '+full}</td><td>${s.status==='OK'?'ตรวจคะแนนแล้ว':s.status==='WAIT_KEY'?'สแกนแล้ว • รอเฉลย':s.status==='PARTIAL'?'ยังไม่ครบ (แผ่น '+s.pagesDone.join(', ')+')':'รอตรวจ'}</td></tr>`).join('');
  const analysisHTML=omrV3AnalysisHTML(r.analysis,S.exam,r.scanned);
  $('report').innerHTML=`<h3>รายงานคะแนน ${esc(S.exam.examType)} • ${esc(S.exam.subjectName)}</h3><p>ตรวจครบ ${r.scanned}/${r.total} คน • รอเฉลย ${r.waitingKey||0} คน • ค้าง PARTIAL ${r.partial} คน • จำนวนข้อ ${S.exam.numQuestions}</p><div class="row omr-v3-actions"><button id="xlsxDownload">ดาวน์โหลดคะแนน Excel (.xlsx)</button><button id="reportPrint" class="secondary">พิมพ์รายงานวิเคราะห์แบบ V3 (PDF)</button><button id="jumpToScores" class="secondary">ดูคะแนนรายบุคคล</button></div>${analysisHTML}<section class="omr-v3-individual" id="omrScores"><h3>คะแนนรายบุคคล</h3><div class="scroll"><table><thead><tr><th>ที่</th><th>รหัส</th><th>ชื่อ</th><th>ชั้น</th><th>คะแนน</th><th>สถานะ</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
