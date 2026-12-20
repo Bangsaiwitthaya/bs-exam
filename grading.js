@@ -56,17 +56,21 @@ function drawGrade(ctx,answers,key,choices,rules=[],pending=new Set()){
 async function paperWindow(rows,r,raw=false){
  const list=rows.filter(x=>x.hasImage&&(raw||x.status==='OK'));
  if(!list.length)throw Error('ไม่พบภาพที่พร้อมเปิด');
- const code=$('viewCode5').value.trim();
- if(!code)throw Error('กรอกรหัสเปิดภาพของครูก่อน');
+ let card=$('viewCode5').value.replace(/[\s-]/g,'');
+ if(!/^\d{13}$/.test(card))throw Error('กรุณากรอกเลขบัตรประชาชนของครู 13 หลัก');
  const w=window.open('','_blank');if(!w)throw Error('กรุณาอนุญาตป๊อปอัป');
  const d=w.document,exam=S.exam;
  d.write('<!doctype html><meta charset="utf-8"><title>กระดาษคำตอบ</title><style>@page{size:A4;margin:0}body{margin:0;text-align:center;background:#ddd}img{display:block;margin:auto;width:210mm;height:296mm;break-after:page}img:last-child{break-after:auto}header{padding:15px;background:white;position:sticky;top:0}button{padding:10px}@media print{header{display:none}}</style><header>กำลังอ่านภาพ...</header><main></main>');d.close();
  const h=d.querySelector('header');
  try{
+ $('viewCode5').value='';
+ h.textContent='กำลังตรวจสอบสิทธิ์เปิดภาพ';
+ const {ticket}=await api('unlockPapers',{examId:exam.examId,card});
+ card='';
  for(const [i,s] of list.entries()){
   if(w.closed)return;
   h.textContent='กำลังเปิดภาพ '+(i+1)+' / '+list.length;
-  const {image}=await api('scanImage',{examId:exam.examId,studentId:s.studentId,revision:s.revision,version:r.version,code});
+  const {image}=await api('scanImage',{examId:exam.examId,studentId:s.studentId,revision:s.revision,version:r.version,ticket});
   const im=new Image();im.src=image;await im.decode();
   const out=d.createElement('img');
   if(raw)out.src=image;
@@ -89,7 +93,7 @@ async function paperWindow(rows,r,raw=false){
 }
 function attachPapers(r){
  const panel=document.createElement('section');
- panel.innerHTML='<h3>ภาพกระดาษคำตอบ</h3><p>เขียว = ถูกครบ • แดง = ผิดหรือได้บางส่วน • ส้ม = กาเกิน • น้ำเงิน = เว้นว่าง • ม่วง = รอตรวจทาน</p><div class="row"><input type="password" id="viewCode5" autocomplete="off" placeholder="รหัสเปิดภาพของครู"><button id="all5">พิมพ์ภาพตรวจแล้วตามรายงานนี้ / PDF</button></div>';
+ panel.innerHTML='<h3>ภาพกระดาษคำตอบ</h3><p>เขียว = ถูกครบ • แดง = ผิดหรือได้บางส่วน • ส้ม = กาเกิน • น้ำเงิน = เว้นว่าง • ม่วง = รอตรวจทาน</p><div class="row"><input type="password" id="viewCode5" autocomplete="off" inputmode="numeric" maxlength="17" aria-label="เลขบัตรประชาชนของครู" placeholder="เลขบัตรครู 13 หลัก"><button id="all5">พิมพ์ภาพตรวจแล้วตามรายงานนี้ / PDF</button></div>';
  $('omrScores').prepend(panel);
  $('all5').onclick=()=>attempt(()=>paperWindow(r.students,r));
  $('omrScores').querySelectorAll('tbody tr').forEach((tr,i)=>{
